@@ -1,0 +1,70 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  ADMIN
+  MANAGER
+  USER
+}
+
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  email        String     @unique
+  passwordHash String
+  role         Role       @default(USER)
+  isActive     Boolean    @default(true)
+  tokenVersion Int        @default(0)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  sessions     Session[]
+  documents    Document[]
+}
+
+model Session {
+  id            String         @id @default(uuid()) @db.Uuid
+  userId        String         @db.Uuid
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt     DateTime       @default(now())
+  expiresAt     DateTime
+  revokedAt     DateTime?
+  lastUsedAt    DateTime       @default(now())
+  userAgent     String?
+  refreshTokens RefreshToken[]
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+}
+
+model RefreshToken {
+  id                String        @id @default(uuid()) @db.Uuid
+  sessionId         String        @db.Uuid
+  session           Session       @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  tokenHash         String        @unique @db.Char(64)
+  tokenFamilyId     String        @db.Uuid
+  replacedByTokenId String?       @unique @db.Uuid
+  replacedBy        RefreshToken? @relation("Rotation", fields: [replacedByTokenId], references: [id], onDelete: SetNull)
+  previous          RefreshToken? @relation("Rotation")
+  expiresAt         DateTime
+  revokedAt         DateTime?
+  createdAt         DateTime      @default(now())
+
+  @@index([sessionId])
+}
+
+model Document {
+  id        String   @id @default(uuid()) @db.Uuid
+  title     String
+  ownerId   String   @db.Uuid
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([ownerId, createdAt])
+}
