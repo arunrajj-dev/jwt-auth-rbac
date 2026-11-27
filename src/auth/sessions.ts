@@ -7,7 +7,8 @@ import { invalidCredentials, missing, unauthorized } from "../errors.js";
 type TokenService = Awaited<ReturnType<typeof createTokens>>;
 const hashToken = (value: string) => createHash("sha256").update(value).digest("hex");
 
-export async function lockUser(tx: Prisma.TransactionClient, id: string) {
+// Serialize lifecycle changes for every session on this account.
+async function lockUser(tx: Prisma.TransactionClient, id: string) {
   await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id}::uuid FOR UPDATE`;
 }
 
@@ -91,11 +92,17 @@ export function createSessions(db: PrismaClient, tokens: TokenService, ttl: numb
           }
           if (previous.revokedAt) return { error: "SESSION_REVOKED" } as const;
           const refresh = issueRefresh(session.id, session.expiresAt, previous.tokenFamilyId);
-          const successorId = randomUUID();
-          await tx.refreshToken.create({ data: { ...refresh.data, id: successorId } });
           await tx.refreshToken.update({
             where: { id: previous.id },
-            data: { replacedByTokenId: successorId, revokedAt: now },
+            data: { revokedAt: now },
+          });
+          const successor = await tx.refreshToken.create({
+            data: refresh.data,
+            select: { id: true },
+          });
+          await tx.refreshToken.update({
+            where: { id: previous.id },
+            data: { replacedByTokenId: successor.id },
           });
           await tx.session.update({ where: { id: session.id }, data: { lastUsedAt: now } });
           const accessToken = await tokens.sign(userId, session.id, session.user.tokenVersion);
@@ -103,6 +110,7 @@ export function createSessions(db: PrismaClient, tokens: TokenService, ttl: numb
         },
         { isolationLevel: "ReadCommitted" },
       );
+      // Report reuse only after PostgreSQL commits the revocation.
       if ("error" in result) throw unauthorized(result.error);
       return result;
     },

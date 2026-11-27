@@ -67,4 +67,3 @@ export async function createApp({
   app.use(errorHandler(log));
   return app;
 }
-
